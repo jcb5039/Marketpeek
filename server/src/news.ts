@@ -1,13 +1,15 @@
-// AI 어제 이슈 3단계 ⓒ: 전날 큰 뉴스 제목을 GDELT 에서 받는다.
+// AI 어제 이슈 3단계 ⓒ: 전날 큰 뉴스 제목. 먼저 언론사 RSS(rss.ts), 부족하면 GDELT(아래 fetchHeadlines).
 // 네이버 검색 API 는 약관(검색 API 특약 2.3)이 "데이터를 AI에 입력"하는 것을 금지해서 쓰지 않는다(2026-11-20 확인).
 // GDELT 는 학술·상업 포함 무료·무제한, 조건은 "GDELT Project" 출처 표시와 https://www.gdeltproject.org/ 링크.
 // 본문은 받지 않고 기사 제목·링크·매체만 쓴다. 영어 기사 제목을 AI 가 한국어로 요약한다.
+
+import { RSS_MIN_HEADLINES, fetchRssHeadlines, rssCredit } from './rss';
 
 export interface Headline {
   title: string;
   url: string;
   domain: string;
-  /// GDELT 가 기사를 본 시각(UTC, YYYYMMDDTHHMMSSZ).
+  /// GDELT 가 기사를 본 시각, RSS 는 발행 시각(UTC, YYYYMMDDTHHMMSSZ).
   seenDate: string;
 }
 
@@ -130,4 +132,29 @@ export async function fetchHeadlines(
   );
   const seen = new Set(main.map((h) => h.title.toLowerCase()));
   return [...main, ...(extra ?? []).filter((h) => !seen.has(h.title.toLowerCase()))];
+}
+
+export interface News {
+  headlines: Headline[];
+  /// 기사를 받았으면 화면에 표시할 출처, 못 받았으면 null(숫자만으로 요약).
+  credit: { name: string; url: string } | null;
+}
+
+/// 뉴스 받기: 먼저 언론사 RSS(rss.ts), 기사가 RSS_MIN_HEADLINES 개보다 적으면 지금까지처럼 GDELT.
+/// RSS 를 쓰는 날은 지표 기사 검색(indicators)을 따로 하지 않는다. 지표 기사는 CNBC Economy RSS 에서 온다.
+export async function fetchNews(
+  days: number,
+  now: Date,
+  fetchFn: typeof fetch = fetch,
+  wait: Wait = sleep,
+  opts: { indicators?: boolean } = {},
+): Promise<News> {
+  const rss = await fetchRssHeadlines(days, now, fetchFn);
+  if (rss.headlines.length >= RSS_MIN_HEADLINES) {
+    console.log(`news: rss ${rss.headlines.length} (${rss.used.map((f) => f.name).join(', ')})`);
+    return { headlines: rss.headlines, credit: rssCredit(rss.used) };
+  }
+  console.warn(`news: rss ${rss.headlines.length} only, trying gdelt`);
+  const headlines = await fetchHeadlines(days, fetchFn, wait, opts);
+  return { headlines, credit: headlines.length ? { ...GDELT_CREDIT } : null };
 }

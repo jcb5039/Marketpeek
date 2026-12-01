@@ -29,7 +29,7 @@
 |---|---|---|
 | 환율 (`fx`) | 매시 정각에 확인, 실제 값은 영업일 하루 몇 번 고시 | 한국수출입은행 |
 | 환율 기록 (`/fx/history`) | 매시 정각 (오늘 + 비어 있는 지난 날짜 5일씩) | 한국수출입은행 |
-| AI 어제 이슈 (`issue`) | **매일 한국 7시 1번** (cron `0 22 * * *`, UTC) | GDELT 뉴스 + 시장 숫자 + Workers AI |
+| AI 어제 이슈 (`issue`) | **매일 한국 7시 1번** (cron `0 22 * * *`, UTC) | 뉴스(언론사 RSS, 부족하면 GDELT) + 시장 숫자 + Workers AI |
 
 - 이슈는 하루 한 번만 바뀌므로 위젯이 자주 다시 받을 필요가 없습니다(지금 위젯은 2시간 간격 요청).
 - 코인 시세는 서버를 거치지 않고 앱·위젯이 업비트에서 직접, 주식은 사용자 증권사(KIS) 키로 기기에서 직접 받습니다.
@@ -108,8 +108,8 @@ AI 어제 이슈만 줍니다. `/quotes` 의 `issue` 와 같은 값이지만, �
 | `label` | string | 실제 요약만 | **제목 옆 기준 날짜**. 아래 표 |
 | `items` | `{text, shortText}[]` | 실제 요약만 | 순위대로 최대 3개. **앱 화면에서 3개 모두** 보여 줄 때 |
 | `basis` | `"news"` \| `"numbers"` \| `"kept"` | 실제 요약만 | 어떻게 만들었는지. 아래 표 |
-| `credit` | `{name, url}` | `basis: "news"` 일 때 | **화면에 표시해야 함**(GDELT 이용 조건) |
-| `sources` | `{title, url, domain}[]` | `basis: "news"` 일 때 | 근거가 된 뉴스 최대 5개(영어 제목). 앱에서 "근거 기사" 링크로 쓸 수 있음 |
+| `credit` | `{name, url}` | `basis: "news"` 일 때 | **화면에 표시해야 함**(RSS·GDELT 이용 조건). RSS 면 `"Google News · CNBC · MarketWatch · CoinDesk"`처럼 실제로 쓴 곳, GDELT 면 `"GDELT Project"` |
+| `sources` | `{title, url, domain}[]` | `basis: "news"` 일 때 | 근거가 된 뉴스 최대 5개(영어 제목, `domain` 은 실제 매체). **RSS 를 쓴 날은 원문 링크로 보여 주세요**(언론사 RSS 조건) |
 
 앱에 이미 있는 `MarketIssue`(`text`·`shortText`·`generatedAt`)는 그대로 동작합니다. 나머지는 모두 **추가된 필드**라 없을 수도 있다고 보고 읽어 주세요.
 
@@ -146,7 +146,7 @@ AI 어제 이슈만 줍니다. `/quotes` 의 `issue` 와 같은 값이지만, �
 
 1. 앤스로픽의 IPO가 … 영향으로 풀이됩니다.   ← items (앱)
 2. 비트코인 1.83% 하락, 뚜렷한 원인 보도 없음
-출처: GDELT Project                      ← credit (basis 가 news 일 때)
+출처: Google News · CNBC · …             ← credit (basis 가 news 일 때)
 ```
 
 ### Dart 에서 읽기 (예)
@@ -159,7 +159,7 @@ if (issue != null) {
           .toList() ??
       [issue['text'] as String];                               // 없으면 text 하나
   final credit = issue['credit'] as Map<String, dynamic>?;      // basis == 'news' 일 때만
-  final creditName = credit?['name'] as String?;               // "GDELT Project"
+  final creditName = credit?['name'] as String?;               // "Google News · CNBC · …" 또는 "GDELT Project"
 }
 ```
 
@@ -222,9 +222,12 @@ Workers AI 는 로컬에서도 실제 Cloudflare 계정을 쓰므로 `npx wrangl
 | 데이터 | 출처 | 표시 |
 |---|---|---|
 | 환율 | 한국수출입은행 Open API | — |
-| 뉴스 제목 | [GDELT Project](https://www.gdeltproject.org/) | **필수**: `credit` (이름 + 링크) |
+| 뉴스 제목(1순위) | 언론사 RSS: Google 뉴스 검색, CNBC, MarketWatch, CoinDesk(`src/rss.ts`) | **필수**: `credit` + 기사 원문 링크(`sources`). 대부분 개인·비상업 이용만 허용 |
+| 뉴스 제목(RSS 가 5개 미만일 때) | [GDELT Project](https://www.gdeltproject.org/) | **필수**: `credit` (이름 + 링크) |
 | 미국 10년물 금리 | 미 재무부 Daily Treasury Par Yield Curve | — |
 | S&P500·나스닥·VIX | FRED(세인트루이스 연준). 교육용 | — |
 | 요약 문장 | Cloudflare Workers AI (Gemma 4 26B, 실패 시 GLM 4.7 Flash) | — |
 
 네이버 검색 API 는 약관(검색 API 특약 2.3)이 "데이터를 AI에 입력"하는 것을 금지해 쓰지 않습니다.
+
+언론사 RSS 는 대부분 개인적·비상업적 이용만 허용합니다(연합뉴스는 RSS 페이지에 명시, Google 뉴스는 예전 약관 기준, CNBC·MarketWatch·CoinDesk 는 조건 미확인). MarketPeek 은 출시하지 않는 학교 프로젝트라 출처와 원문 링크를 표시하고 씁니다. **출시하게 되면 RSS 를 빼고 GDELT 만 쓰거나 언론사 허가를 받아야 합니다.**

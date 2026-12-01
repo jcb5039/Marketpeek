@@ -1,5 +1,5 @@
 // AI 어제 이슈 3단계 ⓒ: 매일 한국 7시(cron "0 22 * * *", UTC)에 한 번 이슈를 만들어 KV('issue')에 저장한다.
-// 순서: 오늘 계획(issueSchedule) → 재료(시장 숫자·코인·환율) + 뉴스 제목(GDELT) → AI 요약 → 검사 → 저장.
+// 순서: 오늘 계획(issueSchedule) → 재료(시장 숫자·코인·환율) + 뉴스 제목(RSS, 부족하면 GDELT) → AI 요약 → 검사 → 저장.
 // AI 가 실패하거나 검사에서 떨어지면 숫자만 저장한다. 휴장·주말에 큰 일이 없으면 직전 요약을 유지한다.
 import type { Env } from './index';
 import { collectYesterday } from './index';
@@ -7,7 +7,7 @@ import type { Issue, PriorIssue } from './issue';
 import { ISSUE_MODELS, aiText, buildMessages, isBigCryptoMove, numbersOnly, parseAiAnswer, type AiIssue } from './issueAi';
 import { kstDay, planIssue } from './issueSchedule';
 import { splitByDate } from './markets';
-import { GDELT_CREDIT, fetchHeadlines, type Headline } from './news';
+import { fetchNews, type Headline } from './news';
 
 export const ISSUE_KEY = 'issue';
 export const ISSUE_CRON = '0 22 * * *';
@@ -34,12 +34,13 @@ export async function runIssueJob(env: Env, now: Date, deps: IssueJobDeps = {}):
   const plan = planIssue(now);
   if (!plan.holidaysKnown) console.warn(`미국 휴장일 목록에 ${plan.usDate.slice(0, 4)}년이 없음(issueSchedule.ts)`);
 
-  const [collected, headlines, prev] = await Promise.all([
+  const [collected, news, prev] = await Promise.all([
     collectYesterday(env, now, fetchFn),
-    // 경제지표를 보는 날(화~금 미국장)에만 지표 기사를 따로 더 받는다.
-    fetchHeadlines(plan.mode === 'weekend' ? 2 : 1, fetchFn, deps.wait, { indicators: plan.checkSurprise }),
+    // 경제지표를 보는 날(화~금 미국장)에는 GDELT 로 넘어갈 때 지표 기사를 따로 더 받는다.
+    fetchNews(plan.mode === 'weekend' ? 2 : 1, now, fetchFn, deps.wait, { indicators: plan.checkSurprise }),
     env.QUOTES.get<Issue>(ISSUE_KEY, 'json'),
   ]);
+  const { headlines } = news;
   // 요약할 미국장과 날짜가 다른 시장 숫자(FRED 가 아직 안 올린 날의 지난 값)는 뺀다.
   const { fresh, stale } = splitByDate(collected.markets, plan.lastSessionDate);
   if (stale.length) {
@@ -91,7 +92,7 @@ export async function runIssueJob(env: Env, now: Date, deps: IssueJobDeps = {}):
     label: plan.mode === 'session' || basis !== 'numbers' ? plan.label : plan.fallbackLabel,
     items: result.items,
     basis,
-    ...(basis === 'news' ? { credit: GDELT_CREDIT, sources: topSources(headlines) } : {}),
+    ...(basis === 'news' ? { credit: news.credit ?? undefined, sources: topSources(headlines) } : {}),
     ...(prior ? { prior } : {}),
   };
   await env.QUOTES.put(ISSUE_KEY, JSON.stringify(issue));
