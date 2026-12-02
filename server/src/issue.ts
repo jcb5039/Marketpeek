@@ -28,6 +28,10 @@ export interface Issue {
   /// 그 전 날 만든 요약. AI 에게 "이미 알린 일"로 알려 같은 이야기를 다시 1위로 쓰지 않게 한다.
   /// 같은 날 다시 만들어도 덮어쓰지 않고 이어 간다(2026-11-25: 화요일 하락장에 월요일 엔비디아 급등 기사로 "반등" 요약).
   prior?: PriorIssue;
+  /// 요약에 쓴 시장 숫자 id(SP500, NASDAQ, VIX, US10Y). 매시 작업이 늦게 올라온 지수를 보고 다시 만들지 정한다.
+  markets?: string[];
+  /// 다시 만들기를 시도했지만 숫자만 나와 7시 뉴스 요약을 지킨 지수 id. 같은 지수로 또 시도하지 않는다.
+  refreshTried?: string[];
 }
 
 export interface PriorIssue {

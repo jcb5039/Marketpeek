@@ -1,12 +1,15 @@
 // AI 어제 이슈 3단계 ⓒ: 매일 한국 7시(cron "0 22 * * *", UTC)에 한 번 이슈를 만들어 KV('issue')에 저장한다.
 // 순서: 오늘 계획(issueSchedule) → 재료(시장 숫자·코인·환율) + 뉴스 제목(GDELT) → AI 요약 → 검사 → 저장.
 // AI 가 실패하거나 검사에서 떨어지면 숫자만 저장한다. 휴장·주말에 큰 일이 없으면 직전 요약을 유지한다.
+// 7시에는 FRED 지수(S&P500·나스닥)가 아직 안 올라온 날이 많아서, 매시 환율 작업 때 새 지수가 올라왔는지 보고
+// 올라왔으면 그날 요약을 다시 만든다(runIssueRefresh, 2026-12-02).
 import type { Env } from './index';
 import { collectYesterday } from './index';
 import type { Issue, PriorIssue } from './issue';
 import { ISSUE_MODELS, aiText, buildMessages, isBigCryptoMove, numbersOnly, parseAiAnswer, type AiIssue } from './issueAi';
 import { kstDay, planIssue } from './issueSchedule';
-import { splitByDate } from './markets';
+import { dropUngrounded } from './issueCheck';
+import { fetchMarketMoves, splitByDate } from './markets';
 import { GDELT_CREDIT, fetchHeadlines, type Headline } from './news';
 
 export const ISSUE_KEY = 'issue';
@@ -26,6 +29,31 @@ export interface IssueJobDeps {
   ai?: AiRunner;
   /// 테스트용: GDELT 429 재시도·두 번째 검색 전 대기.
   wait?: (ms: number) => Promise<unknown>;
+  /// 지수가 늦게 올라와 같은 날 다시 만드는 경우. 새 요약이 숫자만이고 이미 뉴스 요약이 있으면 뉴스 요약을 지킨다.
+  refresh?: boolean;
+}
+
+/// 다시 만들 이유가 되는 지수. VIX 는 혼자로는 요약을 바꿀 만큼 중요하지 않아 뺐다.
+const REFRESH_INDEXES = ['SP500', 'NASDAQ'];
+
+/// 매시 환율 작업 뒤에 부른다. 오늘 7시에 만든 장날 요약에 없던 지수(S&P500·나스닥)가 이제 FRED 에
+/// 올라와 있으면 요약을 다시 만든다. 다시 만들 일이 없으면 null(FRED 만 부르고 KV 는 쓰지 않는다).
+export async function runIssueRefresh(env: Env, now: Date, deps: IssueJobDeps = {}): Promise<Issue | null> {
+  if (!env.FRED_API_KEY) return null;
+  const plan = planIssue(now);
+  if (plan.mode !== 'session') return null;
+  const prev = await env.QUOTES.get<Issue>(ISSUE_KEY, 'json');
+  // 오늘 7시 작업이 이 장날 요약을 만든 뒤에만(7시 전이나 7시 작업이 실패한 날은 건드리지 않는다).
+  if (!prev || prev.sample || prev.date !== plan.lastSessionDate) return null;
+  if (kstDay(new Date(prev.generatedAt)) !== plan.kstDate) return null;
+  const used = new Set(prev.markets ?? []);
+  if (REFRESH_INDEXES.every((id) => used.has(id) || prev.refreshTried?.includes(id))) return null;
+  const moves = await fetchMarketMoves(env.FRED_API_KEY, now, deps.fetchFn ?? fetch);
+  const { fresh } = splitByDate(moves, plan.lastSessionDate);
+  const added = fresh.filter((m) => REFRESH_INDEXES.includes(m.id) && !used.has(m.id) && !prev.refreshTried?.includes(m.id));
+  if (added.length === 0) return null;
+  console.log(`새 지수 올라옴: ${added.map((m) => `${m.id} ${m.date}`).join(', ')} → 요약 다시 만듦`);
+  return runIssueJob(env, now, { ...deps, refresh: true });
 }
 
 export async function runIssueJob(env: Env, now: Date, deps: IssueJobDeps = {}): Promise<Issue | null> {
@@ -65,8 +93,12 @@ export async function runIssueJob(env: Env, now: Date, deps: IssueJobDeps = {}):
         }
         // 유지할 직전 요약이 없으면 숫자로 넘어간다.
       } else if (answer) {
-        result = answer;
-        basis = headlines.length ? 'news' : 'numbers';
+        const { issue: grounded, dropped } = dropUngrounded(answer, headlines, data.markets);
+        for (const d of dropped) console.warn(`근거 없는 원인이라 뺌(${d.words.join(', ')}): ${d.item.text}`);
+        if (grounded) {
+          result = grounded;
+          basis = headlines.length ? 'news' : 'numbers';
+        }
       } else {
         // 원인을 보려고 앞부분만 남긴다(입력·키는 남기지 않음).
         console.warn(`AI 답 버림: ${reason} | ${JSON.stringify(out).slice(0, 400)}`);
@@ -81,6 +113,17 @@ export async function runIssueJob(env: Env, now: Date, deps: IssueJobDeps = {}):
   result ??= numbersOnly(data);
   if (!result) return null;
 
+  const markets = data.markets.map((m) => m.id);
+  if (deps.refresh && basis === 'numbers' && prev?.basis === 'news') {
+    // 다시 만들었는데 뉴스를 못 받았거나 AI 답이 떨어졌으면 7시 뉴스 요약을 그대로 둔다.
+    // 같은 지수로 매시 다시 시도하지 않게 시도한 지수만 적어 둔다.
+    const tried = [...new Set([...(prev.refreshTried ?? []), ...markets])];
+    const keptPrev: Issue = { ...prev, checkedAt: now.toISOString(), refreshTried: tried };
+    await env.QUOTES.put(ISSUE_KEY, JSON.stringify(keptPrev));
+    console.warn('다시 만든 요약이 숫자만이라 7시 뉴스 요약을 유지');
+    return keptPrev;
+  }
+
   const issue: Issue = {
     text: result.items[0].text,
     shortText: result.headline,
@@ -91,6 +134,7 @@ export async function runIssueJob(env: Env, now: Date, deps: IssueJobDeps = {}):
     label: plan.mode === 'session' || basis !== 'numbers' ? plan.label : plan.fallbackLabel,
     items: result.items,
     basis,
+    markets,
     ...(basis === 'news' ? { credit: GDELT_CREDIT, sources: topSources(headlines) } : {}),
     ...(prior ? { prior } : {}),
   };

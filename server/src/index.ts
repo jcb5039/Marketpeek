@@ -4,7 +4,7 @@
 import { fetchFx, kstDate, type FxQuote } from './eximbank';
 import { HISTORY_KEY, historyPoints, updateHistory, type FxHistory } from './fxHistory';
 import { sampleIssue, type Issue } from './issue';
-import { ISSUE_CRON, ISSUE_KEY, runIssueJob } from './issueJob';
+import { ISSUE_CRON, ISSUE_KEY, runIssueJob, runIssueRefresh } from './issueJob';
 import { fetchMarketMoves } from './markets';
 import { dashed, fetchCoinMoves, type YesterdayData } from './yesterday';
 
@@ -77,7 +77,12 @@ export default {
       ctx.waitUntil(runIssueJob(env, new Date()).then(() => undefined));
       return;
     }
-    ctx.waitUntil(refresh(env, new Date()).then(() => undefined));
+    // 매시: 환율 갱신 뒤, 7시 요약에 없던 지수가 FRED 에 올라왔으면 요약을 다시 만든다.
+    const now = new Date();
+    ctx.waitUntil(refresh(env, now)
+      .then(() => runIssueRefresh(env, now))
+      .catch((e) => console.warn(`issue refresh failed: ${String(e)}`))
+      .then(() => undefined));
   },
 };
 
