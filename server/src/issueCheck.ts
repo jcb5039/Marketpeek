@@ -7,7 +7,8 @@ import type { AiIssue, IssueItem } from './issueAi';
 import type { MarketMove } from './markets';
 import type { Headline } from './news';
 
-/// 원인을 말하는 표시. 이 앞부분을 원인으로 본다(예: "달러 약세 흐름의 영향으로 ~").
+/// 원인을 말하는 표시. 이것이 있으면 원인을 말한 문장으로 보고 문장 전체에서 원인 낱말을 찾는다.
+/// (처음에는 표시 앞부분만 봤는데 "연준 기대감 속에 달러가 약세를 보이면서 ~ 영향으로 풀이"처럼 원인이 여러 개면 놓쳤다.)
 const CAUSE_MARK = /(영향|여파|풀이|기대|우려|덕분|힘입|따라|부담|때문)/;
 
 interface CauseWord {
@@ -20,7 +21,7 @@ interface CauseWord {
 }
 
 export const CAUSE_WORDS: CauseWord[] = [
-  { ko: /달러\s*(약세|강세|가치)|달러화|강달러|약달러/, en: /\bdollar|greenback|\bdxy\b/ },
+  { ko: /달러[화가는의]?\s*(약세|강세|가치)|강달러|약달러/, en: /\bdollar|greenback|\bdxy\b/ },
   { ko: /연준|파월|FOMC|기준\s*금리|금리\s*(인하|인상|동결)/i, en: /\bfed\b|federal reserve|powell|fomc|rate (cut|hike)|interest rate/ },
   { ko: /국채|채권|(?<!기준\s?)금리\s*(상승|하락|급등|급락)/, en: /yield|treasur|bond/, market: ['US10Y'] },
   { ko: /물가|인플레|CPI|PCE/i, en: /inflation|\bcpi\b|\bpce\b|prices/ },
@@ -38,10 +39,9 @@ export const CAUSE_WORDS: CauseWord[] = [
   { ko: /안전\s*자산|위험\s*회피/, en: /haven|risk[- ]off/ },
 ];
 
-/// 문장에서 원인 부분. 원인 표시가 없으면 null(원인을 말하지 않은 문장).
+/// 원인을 말한 문장이면 그 문장, 아니면 null(숫자만 쓴 문장).
 export function causePart(text: string): string | null {
-  const m = CAUSE_MARK.exec(text);
-  return m ? text.slice(0, m.index) : null;
+  return CAUSE_MARK.test(text) ? text : null;
 }
 
 /// 근거 없는 원인 낱말. 모두 근거가 있거나 원인이 없으면 빈 목록.
