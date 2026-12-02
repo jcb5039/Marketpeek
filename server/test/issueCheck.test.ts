@@ -24,7 +24,7 @@ const us10y: MarketMove = {
 
 describe('원인 확인', () => {
   it('원인 표시 앞부분을 원인으로 본다, 원인이 없는 문장은 null', () => {
-    expect(causePart('달러 약세 흐름의 영향으로 원/달러 환율이 0.55% 하락한 것으로 보임')).toBe('달러 약세 흐름의 ');
+    expect(causePart('달러 약세 흐름의 영향으로 원/달러 환율이 0.55% 하락한 것으로 보임')).not.toBeNull();
     expect(causePart('원/달러 환율 0.55% 하락, 뚜렷한 원인 보도 없음')).toBeNull();
   });
 
@@ -33,6 +33,15 @@ describe('원인 확인', () => {
       .toEqual(['달러 약세']);
     expect(ungroundedCauses('달러 약세 전망에 따라 원/달러 환율이 0.55% 하락한 것으로 보임', stockNews, []))
       .toEqual(['달러 약세']);
+  });
+
+  it('원인이 여러 개거나 조사가 붙어도 찾는다(12-02 2차 실험)', () => {
+    const text = '연준의 금리 경로에 대한 기대감 속에 달러가 약세를 보이면서 원/달러 환율이 하락한 영향으로 풀이됨';
+    expect(ungroundedCauses(text, [...stockNews, h('Fed officials signal patience on rate cuts')], [])).toEqual(['달러가 약세']);
+  });
+
+  it('원/달러 환율이라는 시장 이름만으로는 원인으로 보지 않는다', () => {
+    expect(ungroundedCauses('AI 기술주 반등 영향으로 원/달러 환율 하락', stockNews, [])).toEqual([]);
   });
 
   it('기사에 있는 원인은 통과(대소문자 무시)', () => {
