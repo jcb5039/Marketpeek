@@ -60,7 +60,7 @@ describe('RSS 기사 모으기', () => {
   ];
   const at = (h: number) => new Date(now.getTime() - h * 3600_000).toUTCString();
 
-  it('최근 days 일 기사만, 언론사를 번갈아, 같은 제목은 하나만, 언론사별 limit', async () => {
+  it('최근 days 일 기사만, 언론사 순서대로 차례로, 같은 제목은 하나만, 언론사별 limit', async () => {
     const f = vi.fn(async (url: string) => url.startsWith('https://a.com')
       ? xmlRes(rss([
         { title: 'A1', link: 'https://www.a.com/1', date: at(1) },
@@ -74,9 +74,24 @@ describe('RSS 기사 모으기', () => {
         { title: 'same story', link: 'https://b.com/2', date: at(2) },
       ])));
     const out = await fetchRssHeadlines(1, now, f as unknown as typeof fetch, feeds);
-    expect(out.headlines.map((h) => h.title)).toEqual(['A1', 'B1', 'Same story', 'A3']);
+    expect(out.headlines.map((h) => h.title)).toEqual(['A1', 'Same story', 'A3', 'B1']);
     expect(out.headlines[0]).toMatchObject({ url: 'https://www.a.com/1', domain: 'a.com', seenDate: '20261130T210000Z' });
     expect(out.used.map((u) => u.name)).toEqual(['A', 'B']);
+  });
+
+  it('검색 RSS(ranked)는 받은 순서 그대로, 나머지는 최신순', async () => {
+    const ranked: RssFeed[] = [{ ...feeds[0], ranked: true }, feeds[1]];
+    const f = vi.fn(async (url: string) => url.startsWith('https://a.com')
+      ? xmlRes(rss([
+        { title: 'Wall Street ends higher', link: 'https://a.com/1', date: at(5) },
+        { title: 'Newest but unrelated', link: 'https://a.com/2', date: at(1) },
+      ]))
+      : xmlRes(rss([
+        { title: 'B old', link: 'https://b.com/1', date: at(5) },
+        { title: 'B new', link: 'https://b.com/2', date: at(1) },
+      ])));
+    const out = await fetchRssHeadlines(1, now, f as unknown as typeof fetch, ranked);
+    expect(out.headlines.map((h) => h.title)).toEqual(['Wall Street ends higher', 'Newest but unrelated', 'B new', 'B old']);
   });
 
   it('한 곳이 실패해도 나머지는 씀', async () => {
@@ -96,7 +111,7 @@ describe('RSS 기사 모으기', () => {
     const out = await fetchRssHeadlines(1, now, f as unknown as typeof fetch);
     expect(f).toHaveBeenCalledTimes(RSS_FEEDS.length);
     expect(out.headlines.length).toBe(RSS_LIMIT);
-    expect(rssCredit(out.used)).toEqual({ name: 'Google News · CNBC · MarketWatch · CoinDesk', url: 'https://news.google.com/' });
+    expect(rssCredit(out.used)).toEqual({ name: 'Google News · CNBC · CoinDesk · MarketWatch', url: 'https://news.google.com/' });
   });
 });
 
@@ -111,7 +126,7 @@ describe('뉴스 받기(RSS 먼저, 부족하면 GDELT)', () => {
       : xmlRes(rss([1, 2, 3].map((i) => ({ title: `${url} ${i}`, link: `${url}/${i}`, date: at(i) })))));
     const news = await fetchNews(1, now, f as unknown as typeof fetch, noWait, { indicators: true });
     expect(news.headlines.length).toBeGreaterThanOrEqual(5);
-    expect(news.credit?.name).toBe('Google News · CNBC · MarketWatch · CoinDesk');
+    expect(news.credit?.name).toBe('Google News · CNBC · CoinDesk · MarketWatch');
     expect(f.mock.calls.some((c) => String(c[0]).includes('gdeltproject'))).toBe(false);
   });
 

@@ -13,6 +13,8 @@ export interface RssFeed {
   url: string | ((days: number) => string);
   /// 이 RSS 에서 쓰는 기사 수 상한(한 곳이 목록을 다 차지하지 않게).
   limit: number;
+  /// 검색 RSS 는 관련 있는 순서로 오므로 시간순으로 다시 정렬하지 않는다.
+  ranked?: boolean;
 }
 
 /// Google 뉴스 검색 RSS: GDELT 와 같은 검색어(sourcelang 은 hl·gl 로 대신). when:1d 는 최근 하루.
@@ -25,12 +27,15 @@ export function googleNewsUrl(days: number): string {
 /// MarketWatch 7, CoinDesk 17. 언론사 RSS 에는 그날 증시 마감 기사가 없었고(CNBC RSS 14개 확인), Google 뉴스 검색에는
 /// "Wall Street ends up, led by rebounding Alphabet"(Reuters) 같은 마감 기사가 있어 맨 앞에 둔다.
 /// CNBC Economy 는 하루 1~2개뿐이지만 경제지표 기사가 여기 나온다. MarketWatch MarketPulse·Real-time Headlines 는 2025 년에 멈춰 있어 뺐다.
+/// 2026-12-02 비교 실험: 언론사를 번갈아 섞었더니 앞 5개(화면 근거 기사)가 버핏 별세, 개인 재무 상담 같은 주요 뉴스로 채워지고
+/// 증시 마감 기사가 밀렸다. 그래서 이 순서대로 차례로 채운다. 검색어로 고른 Google 뉴스가 먼저, 지표(CNBC Economy)와
+/// 코인(CoinDesk) 다음, 시장과 관계없는 기사가 많은 언론사 주요 뉴스는 남는 자리만.
 export const RSS_FEEDS: readonly RssFeed[] = [
-  { name: 'Google News', site: 'https://news.google.com/', url: googleNewsUrl, limit: 10 },
-  { name: 'CNBC', site: 'https://www.cnbc.com/', url: 'https://www.cnbc.com/id/100003114/device/rss/rss.html', limit: 8 },
+  { name: 'Google News', site: 'https://news.google.com/', url: googleNewsUrl, limit: 14, ranked: true },
   { name: 'CNBC', site: 'https://www.cnbc.com/', url: 'https://www.cnbc.com/id/20910258/device/rss/rss.html', limit: 3 },
-  { name: 'MarketWatch', site: 'https://www.marketwatch.com/', url: 'https://feeds.content.dowjones.io/public/rss/mw_topstories', limit: 4 },
-  { name: 'CoinDesk', site: 'https://www.coindesk.com/', url: 'https://www.coindesk.com/arc/outboundfeeds/rss/', limit: 5 },
+  { name: 'CoinDesk', site: 'https://www.coindesk.com/', url: 'https://www.coindesk.com/arc/outboundfeeds/rss/', limit: 4 },
+  { name: 'CNBC', site: 'https://www.cnbc.com/', url: 'https://www.cnbc.com/id/100003114/device/rss/rss.html', limit: 3 },
+  { name: 'MarketWatch', site: 'https://www.marketwatch.com/', url: 'https://feeds.content.dowjones.io/public/rss/mw_topstories', limit: 2 },
 ];
 
 /// RSS 에서 이만큼도 못 받으면(주소가 없어짐, 막힘, 기사가 너무 적음) GDELT 로 넘어간다.
@@ -114,27 +119,25 @@ export interface RssResult {
   used: RssFeed[];
 }
 
-/// 최근 days 일(now 기준) 기사 제목을 RSS 에서 모은다. 언론사마다 limit 까지, 번갈아 가며 섞고(한 곳이 앞을 다 차지하지 않게),
-/// 같은 제목은 하나만, 최대 RSS_LIMIT 개.
+/// 최근 days 일(now 기준) 기사 제목을 RSS 에서 모은다. feeds 순서대로 언론사마다 limit 까지 차례로 채우고,
+/// 같은 제목은 하나만, 최대 RSS_LIMIT 개. 검색 RSS(ranked)는 받은 순서, 나머지는 최신순.
 export async function fetchRssHeadlines(
   days: number, now: Date, fetchFn: typeof fetch = fetch, feeds: readonly RssFeed[] = RSS_FEEDS,
 ): Promise<RssResult> {
   const since = now.getTime() - days * 24 * 60 * 60 * 1000;
   const lists = await Promise.all(feeds.map(async (feed) => {
     const items = (await fetchFeed(feed, days, fetchFn))
-      .filter((i) => i.published.getTime() >= since && i.published.getTime() <= now.getTime())
-      .sort((a, b) => b.published.getTime() - a.published.getTime())
-      .slice(0, feed.limit);
-    return { feed, items };
+      .filter((i) => i.published.getTime() >= since && i.published.getTime() <= now.getTime());
+    if (!feed.ranked) items.sort((a, b) => b.published.getTime() - a.published.getTime());
+    return { feed, items: items.slice(0, feed.limit) };
   }));
 
   const seen = new Set<string>();
   const headlines: Headline[] = [];
   const used = new Set<RssFeed>();
-  for (let i = 0; headlines.length < RSS_LIMIT && lists.some((l) => i < l.items.length); i++) {
-    for (const { feed, items } of lists) {
-      const it = items[i];
-      if (!it || headlines.length >= RSS_LIMIT) continue;
+  for (const { feed, items } of lists) {
+    for (const it of items) {
+      if (headlines.length >= RSS_LIMIT) break;
       const key = it.title.toLowerCase();
       if (seen.has(key)) continue;
       seen.add(key);
@@ -146,7 +149,7 @@ export async function fetchRssHeadlines(
   return { headlines, used: [...used].filter((f) => !names.has(f.name) && names.add(f.name)) };
 }
 
-/// 화면에 보일 출처. 예: { name: 'Google News · CNBC · MarketWatch · CoinDesk', url: 'https://news.google.com/' }.
+/// 화면에 보일 출처. 예: { name: 'Google News · CNBC · CoinDesk · MarketWatch', url: 'https://news.google.com/' }.
 /// 기사마다의 실제 매체와 원문 링크는 sources 에 있다.
 export function rssCredit(used: readonly RssFeed[]): { name: string; url: string } {
   return { name: used.map((f) => f.name).join(' · '), url: used[0]?.site ?? '' };

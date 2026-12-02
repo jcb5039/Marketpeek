@@ -108,7 +108,7 @@ AI 어제 이슈만 줍니다. `/quotes` 의 `issue` 와 같은 값이지만, �
 | `label` | string | 실제 요약만 | **제목 옆 기준 날짜**. 아래 표 |
 | `items` | `{text, shortText}[]` | 실제 요약만 | 순위대로 최대 3개. **앱 화면에서 3개 모두** 보여 줄 때 |
 | `basis` | `"news"` \| `"numbers"` \| `"kept"` | 실제 요약만 | 어떻게 만들었는지. 아래 표 |
-| `credit` | `{name, url}` | `basis: "news"` 일 때 | **화면에 표시해야 함**(RSS·GDELT 이용 조건). RSS 면 `"Google News · CNBC · MarketWatch · CoinDesk"`처럼 실제로 쓴 곳, GDELT 면 `"GDELT Project"` |
+| `credit` | `{name, url}` | `basis: "news"` 일 때 | **화면에 표시해야 함**(RSS·GDELT 이용 조건). RSS 면 `"Google News · CNBC · CoinDesk · MarketWatch"`처럼 실제로 쓴 곳, GDELT 면 `"GDELT Project"` |
 | `sources` | `{title, url, domain}[]` | `basis: "news"` 일 때 | 근거가 된 뉴스 최대 5개(영어 제목, `domain` 은 실제 매체). **RSS 를 쓴 날은 원문 링크로 보여 주세요**(언론사 RSS 조건) |
 | `markets` | string[] | 실제 요약만 | 요약에 쓴 시장 숫자 id(`SP500`, `NASDAQ`, `VIX`, `US10Y`). 서버가 다시 만들지 정할 때 씀. 앱은 읽지 않아도 됨 |
 | `refreshTried` | string[] | 가끔 | 다시 만들었지만 숫자만 나와 7시 뉴스 요약을 지킨 지수 id. 서버용 |
