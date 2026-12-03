@@ -73,41 +73,51 @@ export function parseFredObservations(body: unknown): Point[] {
 }
 
 /// 미 재무부 금리 XML 에서 날짜별 10년물 금리(%)를 꺼낸다. 날짜 오름차순.
+/// 지금 쓰는 yield.xml(<G_NEW_DATE>, NEW_DATE 12-01-2026)과 예전 피드(<m:properties>, d:NEW_DATE 2026-12-01T..)를 모두 읽는다.
 export function parseTreasury10y(xml: string): Point[] {
   const out: Point[] = [];
-  for (const block of xml.split('<m:properties>').slice(1)) {
-    const date = /<d:NEW_DATE[^>]*>(\d{4}-\d{2}-\d{2})/.exec(block)?.[1];
-    const raw = /<d:BC_10YEAR[^>]*>([^<]+)</.exec(block)?.[1];
+  for (const block of xml.split(/<m:properties>|<G_NEW_DATE>/).slice(1)) {
+    const iso = /<d:NEW_DATE[^>]*>(\d{4}-\d{2}-\d{2})/.exec(block)?.[1];
+    const us = /<NEW_DATE>(\d{2})-(\d{2})-(\d{4})</.exec(block);
+    const date = iso ?? (us ? `${us[3]}-${us[1]}-${us[2]}` : undefined);
+    const raw = /<(?:d:)?BC_10YEAR[^>]*>([^<]+)</.exec(block)?.[1];
     const v = Number(raw);
     if (date && raw && Number.isFinite(v)) out.push({ date, value: v });
   }
   return out.sort((a, b) => a.date.localeCompare(b.date));
 }
 
-/// YYYYMM. 요약할 미국 날짜(한국 날짜 하루 전)의 달과 그 전 달.
-/// UTC 로 계산하면 한국 아침 7시(UTC 전날 22시)에 하루가 어긋나므로 한국 시간(+9시간)으로 센다.
-function months(now: Date): [string, string] {
-  const us = new Date(now.getTime() + 9 * 3_600_000 - 86_400_000);
-  const cur = `${us.getUTCFullYear()}${String(us.getUTCMonth() + 1).padStart(2, '0')}`;
-  const p = new Date(Date.UTC(us.getUTCFullYear(), us.getUTCMonth() - 1, 1));
-  const prev = `${p.getUTCFullYear()}${String(p.getUTCMonth() + 1).padStart(2, '0')}`;
-  return [cur, prev];
+/// FRED 그래프 CSV(키 필요 없음, "DATE,DGS10" 다음 "2026-12-01,5.06", 값이 없는 날은 ".")에서 날짜별 값.
+export function parseFredCsv(csv: string): Point[] {
+  const out: Point[] = [];
+  for (const line of csv.trim().split('\n').slice(1)) {
+    const [date, raw] = line.trim().split(',');
+    const v = Number(raw);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(date ?? '') && raw !== '.' && Number.isFinite(v)) out.push({ date, value: v });
+  }
+  return out;
 }
 
-const treasuryUrl = (yyyymm: string) =>
-  'https://home.treasury.gov/resource-center/data-chart-center/interest-rates/pages/xml'
-  + `?data=daily_treasury_yield_curve&field_tdr_date_value_month=${yyyymm}`;
+/// 미 재무부 이번 달 10년물(국채 수익률 곡선). 예전 주소(pages/xml?data=daily_treasury_yield_curve...)는
+/// 2026-12-02 부터 404 라서 이 파일로 바꿨다. 미국 장 마감 직후(한국 아침 6시쯤) 그날 값이 올라와 7시에 쓸 수 있다.
+/// User-Agent 가 없으면 404 를 준다(2026-12-03 Cloudflare 에서 확인).
+export const TREASURY_YIELD_URL = 'https://home.treasury.gov/sites/default/files/interest-rates/yield.xml';
+/// 월초라 이번 달 값이 1개뿐일 때 전날 값을 채우는 곳. FRED DGS10(재무부 자료를 옮긴 것, 하루 늦음), 키 필요 없음.
+const fredDgs10Url = (from: string) => `https://fred.stlouisfed.org/graph/fredgraph.csv?id=DGS10&cosd=${from}`;
+const HEADERS = { 'User-Agent': 'MarketPeek-server/1.0', Accept: 'application/xml, text/xml, text/csv, */*' };
 
-/// 미국 10년물 금리 등락. 이번 달 값이 2개보다 적으면(월초) 전 달도 받는다.
+/// 미국 10년물 금리 등락. 이번 달 값이 2개보다 적으면(월초) FRED DGS10 에서 그 전 날 값을 채운다.
 export async function fetchTreasury10y(now: Date, fetchFn: typeof fetch = fetch): Promise<MarketMove | null> {
-  const [cur, prev] = months(now);
-  const get = async (m: string) => {
-    const res = await fetchFn(treasuryUrl(m));
-    if (!res.ok) throw new Error(`treasury ${m} ${res.status}`);
-    return parseTreasury10y(await res.text());
-  };
-  let points = await get(cur);
-  if (points.length < 2) points = [...(await get(prev)), ...points];
+  const res = await fetchFn(TREASURY_YIELD_URL, { headers: HEADERS });
+  if (!res.ok) throw new Error(`treasury ${res.status}`);
+  let points = parseTreasury10y(await res.text());
+  if (points.length < 2) {
+    const from = new Date(now.getTime() - 20 * 86_400_000).toISOString().slice(0, 10);
+    const r = await fetchFn(fredDgs10Url(from), { headers: HEADERS });
+    if (!r.ok) throw new Error(`fred DGS10 csv ${r.status}`);
+    const first = points[0]?.date ?? '9999-12-31';
+    points = [...parseFredCsv(await r.text()).filter((p) => p.date < first), ...points];
+  }
   return toMove('US10Y', '미국 10년물 금리', points, true);
 }
 

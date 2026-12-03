@@ -1,22 +1,24 @@
 // 전날 미국 시장 반응(FRED 지수, 미 재무부 10년물) 수집 테스트. 실제 외부 API는 부르지 않는다.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
-  fetchMarketMoves, fetchTreasury10y, parseFredObservations, parseTreasury10y, splitByDate, toMove,
+  fetchMarketMoves, fetchTreasury10y, parseFredCsv, parseFredObservations, parseTreasury10y, splitByDate, toMove,
+  TREASURY_YIELD_URL,
 } from '../src/markets';
 
 const jsonRes = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
-/// 미 재무부 XML 피드와 같은 모양(필요한 부분만).
+/// 미 재무부 yield.xml 과 같은 모양(필요한 부분만). 날짜는 MM-DD-YYYY.
 function treasuryXml(rows: [string, string][]): string {
-  const entries = rows.map(([date, y10]) => `<entry><content type="application/xml"><m:properties>
-<d:Id m:type="Edm.Int32">1</d:Id>
-<d:NEW_DATE m:type="Edm.DateTime">${date}T00:00:00</d:NEW_DATE>
-<d:BC_2YEAR m:type="Edm.Double">4.50</d:BC_2YEAR>
-<d:BC_10YEAR m:type="Edm.Double">${y10}</d:BC_10YEAR>
-</m:properties></content></entry>`);
-  return `<?xml version="1.0"?><feed>${entries.join('\n')}</feed>`;
+  const days = rows.map(([date, y10]) => {
+    const [y, m, d] = date.split('-');
+    return `<G_NEW_DATE><BID_CURVE_DATE>X</BID_CURVE_DATE><LIST_G_BC_CAT><G_BC_CAT><BC_2YEAR>4.84</BC_2YEAR>`
+      + `<BC_10YEAR>${y10}</BC_10YEAR><BC_20YEAR>5.46</BC_20YEAR></G_BC_CAT></LIST_G_BC_CAT><NEW_DATE>${m}-${d}-${y}</NEW_DATE></G_NEW_DATE>`;
+  });
+  return `<QR_BC_CM><LIST_G_WEEK_OF_MONTH><G_WEEK_OF_MONTH><LIST_G_NEW_DATE>${days.join('')}</LIST_G_NEW_DATE></G_WEEK_OF_MONTH></LIST_G_WEEK_OF_MONTH></QR_BC_CM>`;
 }
+
+
 
 const fred = (pairs: [string, string][]) =>
   jsonRes({ observations: pairs.map(([date, value]) => ({ date, value })) });
@@ -69,34 +71,42 @@ describe('응답 해석', () => {
       { date: '2026-11-19', value: 5.04 },
     ]);
   });
+
+  it('예전 재무부 피드 모양도 읽는다', () => {
+    const old = '<m:properties><d:NEW_DATE m:type="Edm.DateTime">2026-11-19T00:00:00</d:NEW_DATE><d:BC_10YEAR m:type="Edm.Double">5.04</d:BC_10YEAR></m:properties>';
+    expect(parseTreasury10y(old)).toEqual([{ date: '2026-11-19', value: 5.04 }]);
+  });
+
+  it('FRED CSV: 값이 없는 날(.)은 뺀다', () => {
+    expect(parseFredCsv('observation_date,DGS10\n2026-11-27,4.94\n2026-11-28,.\n2026-11-30,4.93\n')).toEqual([
+      { date: '2026-11-27', value: 4.94 },
+      { date: '2026-11-30', value: 4.93 },
+    ]);
+  });
 });
 
 describe('fetchTreasury10y', () => {
-  it('이번 달 값으로 마지막 두 날 비교', async () => {
-    const f = vi.fn(async (_url: string) => new Response(treasuryXml([['2026-11-18', '5.07'], ['2026-11-19', '5.04']])));
-    const m = await fetchTreasury10y(new Date('2026-11-19T22:00:00Z'), f as unknown as typeof fetch);
-    expect(m).toMatchObject({ date: '2026-11-19', prevDate: '2026-11-18', change: -0.03 });
-    expect(String(f.mock.calls[0][0])).toContain('field_tdr_date_value_month=202611');
+  it('yield.xml 의 마지막 두 날 비교, User-Agent 를 붙여 부른다', async () => {
+    const f = vi.fn(async (_url: string, _init?: RequestInit) => new Response(treasuryXml([['2026-12-01', '5.06'], ['2026-12-02', '5.07']])));
+    const m = await fetchTreasury10y(new Date('2026-12-02T22:00:00Z'), f as unknown as typeof fetch);
+    expect(m).toMatchObject({ date: '2026-12-02', prevDate: '2026-12-01', change: 0.01 });
     expect(f).toHaveBeenCalledTimes(1);
+    expect(f.mock.calls[0][0]).toBe(TREASURY_YIELD_URL);
+    expect((f.mock.calls[0][1]?.headers as Record<string, string>)['User-Agent']).toBeTruthy();
   });
 
-  it('월초라 이번 달 값이 1개면 전 달도 받아 합친다', async () => {
-    const f = vi.fn(async (url: string) => new Response(url.endsWith('202612')
-      ? treasuryXml([['2026-12-01', '5.00']])
-      : treasuryXml([['2026-11-27', '4.95'], ['2026-11-30', '4.98']])));
-    // 한국 12/2 아침 7시 = 미국 12/1 저녁
+  it('월초라 이번 달 값이 1개면 FRED DGS10 CSV 에서 전날 값을 채운다', async () => {
+    const f = vi.fn(async (url: string) => new Response(url === TREASURY_YIELD_URL
+      ? treasuryXml([['2026-12-01', '5.06']])
+      : 'observation_date,DGS10\n2026-11-27,4.94\n2026-11-30,4.93\n2026-12-01,5.06\n'));
     const m = await fetchTreasury10y(new Date('2026-12-01T22:00:00Z'), f as unknown as typeof fetch);
-    expect(m).toMatchObject({ date: '2026-12-01', prevDate: '2026-11-30', change: 0.02 });
-    expect(f.mock.calls.map(([u]) => String(u).slice(-6))).toEqual(['202612', '202611']);
+    expect(m).toMatchObject({ date: '2026-12-01', prevDate: '2026-11-30', change: 0.13 });
+    expect(String(f.mock.calls[1][0])).toContain('fredgraph.csv?id=DGS10&cosd=2026-11-11');
   });
 
-  it('1월 초에는 전 해 12월을 받는다', async () => {
-    const f = vi.fn(async (url: string) => new Response(url.endsWith('202701')
-      ? treasuryXml([])
-      : treasuryXml([['2026-12-30', '5.00'], ['2026-12-31', '5.01']])));
-    const m = await fetchTreasury10y(new Date('2027-01-01T22:00:00Z'), f as unknown as typeof fetch);
-    expect(m).toMatchObject({ date: '2026-12-31' });
-    expect(String(f.mock.calls[1][0])).toContain('202612');
+  it('재무부가 404 면 오류(로그만 남고 금리는 빠진다)', async () => {
+    const f = vi.fn(async () => new Response('Not Found', { status: 404 }));
+    await expect(fetchTreasury10y(new Date('2026-12-02T22:00:00Z'), f as unknown as typeof fetch)).rejects.toThrow('treasury 404');
   });
 });
 
