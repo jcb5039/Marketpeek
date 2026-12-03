@@ -98,3 +98,15 @@ enum ChangeColorScheme {
   /// 상승 초록 · 하락 빨강
   global,
 }
+
+/// 홈 목록 정렬. 홈 화면에서 보이는 순서만 바꾸고, 위젯 순서(저장된 목록 순서)는 그대로다.
+enum HomeSort {
+  /// 저장된 목록 순서 (추가한 순, 편집에서 옮겼으면 그 순서).
+  added('추가한 순'),
+
+  /// 한글 이름 가나다순.
+  name('가나다순');
+
+  const HomeSort(this.label);
+  final String label;
+}
