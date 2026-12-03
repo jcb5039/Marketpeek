@@ -22,7 +22,7 @@ export interface Issue {
   items?: { text: string; shortText: string }[];
   /// news: 뉴스+숫자로 AI 요약, numbers: 숫자만, kept: 직전 요약 유지.
   basis?: 'news' | 'numbers' | 'kept';
-  /// 뉴스를 썼으면 출처 표시(GDELT 약관상 필수)와 근거 기사 몇 개.
+  /// 뉴스를 썼으면 출처 표시(RSS·GDELT 이용 조건)와 근거 기사 몇 개(원문 링크).
   credit?: { name: string; url: string };
   sources?: { title: string; url: string; domain: string }[];
   /// 그 전 날 만든 요약. AI 에게 "이미 알린 일"로 알려 같은 이야기를 다시 1위로 쓰지 않게 한다.

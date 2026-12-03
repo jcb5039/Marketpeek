@@ -103,9 +103,9 @@ npm run dev         # http://localhost:8787, 예약 실행은 curl 'localhost:87
 - 위젯·라이브 액티비티는 `shortText`(1위 한 줄, 1·2위가 비슷하면 " · "로 함께), 앱은 `items`(최대 3개)를 씁니다. 제목 옆에는 `label`.
 - `date`는 요약한 미국장 날짜입니다. 휴장·주말에 큰 일이 없으면 직전 요약을 유지하고 `label`이 "11/20 금 미국장 기준"처럼 바뀝니다(`basis: "kept"`).
 - `basis`: `news`(뉴스 + 숫자로 AI 요약), `numbers`(AI 실패·뉴스 없음 등으로 숫자만), `kept`(직전 요약 유지).
-- **`basis`가 `news`면 `credit`(GDELT Project + 링크)을 화면에 표시해야 합니다(GDELT 이용 조건).**
+- **`basis`가 `news`면 `credit`(이름 + 링크)을 화면에 표시하고, `sources`는 원문 링크로 보여 줘야 합니다(RSS·GDELT 이용 조건).**
 - 문구는 "무엇이 왜 움직였는지"만 씁니다. 투자 권유·단정 표현이 있으면 서버가 AI 답을 버리고 숫자만 저장합니다.
-- 뉴스는 GDELT 영어 기사 제목만 씁니다. 네이버 검색 API는 약관(검색 API 특약 2.3)이 AI 입력을 금지해 쓰지 않습니다.
+- 뉴스는 영어 기사 제목만 씁니다. 먼저 언론사 RSS(Google 뉴스 검색, CNBC, MarketWatch, CoinDesk, `src/rss.ts`)를 받고, 5개 미만이면 GDELT를 씁니다. RSS는 대부분 개인·비상업 이용만 허용해서, 출시하게 되면 빼거나 허가를 받아야 합니다. 네이버 검색 API는 약관(검색 API 특약 2.3)이 AI 입력을 금지해 쓰지 않습니다.
 - AI 모델은 `src/issueAi.ts`의 `ISSUE_MODELS` 순서로 시도합니다(앞 모델이 폐기되면 다음 모델). `wrangler.toml`에 `ISSUE_MODEL`을 넣으면 그 모델을 먼저 씁니다.
 
 ### `GET /issue/run` (이슈 바로 만들기, 로컬 전용)
