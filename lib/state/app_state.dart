@@ -57,6 +57,19 @@ class AppState extends ChangeNotifier {
   bool showUpdatedAt = true;
   ChangeColorScheme colorScheme = ChangeColorScheme.korean;
 
+  /// 홈 섹션별 정렬 ('coin', 'krStock', 'stock', 'fx'). 홈 화면 표시에만 쓰고 위젯에는 영향이 없다.
+  final Map<String, HomeSort> _homeSort = {};
+  static const homeSortSections = ['coin', 'krStock', 'stock', 'fx'];
+
+  HomeSort homeSortOf(String section) => _homeSort[section] ?? HomeSort.added;
+
+  /// 위젯 순서와 무관하므로 저장만 하고 위젯 스냅샷은 다시 쓰지 않는다.
+  Future<void> setHomeSort(String section, HomeSort sort) async {
+    _homeSort[section] = sort;
+    notifyListeners();
+    await _prefs?.setString('homeSort.$section', sort.name);
+  }
+
   QuoteBundle? quotes;
   bool loading = false;
 
@@ -94,6 +107,11 @@ class AppState extends ChangeNotifier {
     showUpdatedAt = p.getBool('showUpdatedAt') ?? true;
     colorScheme = ChangeColorScheme.values.byName(
         p.getString('colorScheme') ?? ChangeColorScheme.korean.name);
+    for (final section in homeSortSections) {
+      final saved = p.getString('homeSort.$section');
+      final sort = HomeSort.values.where((v) => v.name == saved).firstOrNull;
+      if (sort != null) _homeSort[section] = sort;
+    }
     _loadCachedCoinList(p);
     kisConnected = await kis?.isConnected ?? false;
     notifyListeners();
