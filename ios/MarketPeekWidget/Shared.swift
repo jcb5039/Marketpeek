@@ -63,8 +63,10 @@ extension SnapshotEntry {
             } else {
                 // 홈 위젯 아래 "어제 이슈" 줄: 같이 받되 갱신 시각은 시세 기준으로만 바꾼다.
                 let r = await LiveQuotes.refreshDetailed(s, parts: wanted, also: also)
-                snap = r.snapshot
                 WidgetCache.save(r.snapshot, received: r.received)
+                // 받지 못한 묶음은 다른 위젯이나 새로고침 버튼이 더 최근에 받아 둔 값이 있으면 그 값으로 그린다.
+                let missed = wanted.union(also).subtracting(r.received)
+                snap = missed.isEmpty ? r.snapshot : WidgetCache.apply(to: r.snapshot, parts: missed)
                 WidgetDiag.call("\(callId) end got=\(r.received.map { "\($0)" }.sorted().joined(separator: ","))")
             }
             await logoDone
@@ -426,16 +428,24 @@ enum ReloadPlan {
     }
 }
 
-/// 홈 화면 위젯의 새로고침 버튼(↻). 누른 위젯뿐 아니라 MarketPeek 위젯 전체(코인·주식·환율·이슈·자유 구성)를
-/// 다시 만들어 달라고 iOS에 요청해, 앱을 열지 않고 모든 시세를 새로 받는다(실제 시점은 iOS가 정한다).
+/// 홈 화면 위젯의 새로고침 버튼(↻).
+/// 1) 앱 목록의 모든 시세(코인·주식·환율·AI 이슈)를 한 번에 받아 위젯 공유 저장소(WidgetCache)에 넣고,
+/// 2) MarketPeek 위젯 전체를 다시 그려 달라고 iOS에 요청한다.
+/// 누른 위젯은 iOS가 바로 다시 그린다. 다른 위젯을 언제 다시 그릴지는 iOS가 정하며(애플 문서상 '제안'),
+/// 그때 같은 확장 안이면 60초 재사용(Reuse)으로 방금 받은 값을 바로 쓰고, 인터넷이 실패해도 저장소 값을 쓴다.
 /// 다음·이전 버튼 직후의 "저장값으로 그리기"는 풀어서 인터넷에서 새로 받게 한다.
-/// 60초 안에 다시 누르면 같은 요청을 재사용(LiveQuotes Reuse)해 값이 그대로일 수 있다.
 struct RefreshQuotesIntent: AppIntent {
     static let title: LocalizedStringResource = "시세 새로고침"
     static let isDiscoverable = false
 
     func perform() async throws -> some IntentResult {
         WidgetCache.clearNavigated()
+        if let snap = Snapshot.load() {
+            let all: Set<QuotePart> = [.coins, .stocks, .fx, .issue]
+            let r = await LiveQuotes.refreshDetailed(snap, parts: all)
+            WidgetCache.save(r.snapshot, received: r.received)
+            WidgetDiag.call("refresh got=\(r.received.map { "\($0)" }.sorted().joined(separator: ","))")
+        }
         WidgetCenter.shared.reloadAllTimelines()
         return .result()
     }
