@@ -4,10 +4,13 @@ import '../app/theme.dart';
 
 /// 섹션 헤더: "코인" ... "+ 추가"
 class SectionHeader extends StatelessWidget {
-  const SectionHeader({super.key, required this.title, this.onAdd});
+  const SectionHeader({super.key, required this.title, this.onAdd, this.leading});
 
   final String title;
   final VoidCallback? onAdd;
+
+  /// "+ 추가" 왼쪽에 놓는 위젯 (예: 정렬 버튼).
+  final Widget? leading;
 
   @override
   Widget build(BuildContext context) {
@@ -16,6 +19,7 @@ class SectionHeader extends StatelessWidget {
       child: Row(
         children: [
           Expanded(child: Text(title, style: TextStyles.section)),
+          ?leading,
           if (onAdd != null)
             TextButton(
               onPressed: onAdd,

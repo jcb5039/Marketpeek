@@ -83,11 +83,17 @@ class _ListBody extends StatelessWidget {
       slivers: [
         if (showCoins) ...[
           SliverToBoxAdapter(
-            child: SectionHeader(title: '코인', onAdd: () => _openSearch(context, SearchKind.coin)),
+            child: SectionHeader(
+              title: '코인',
+              leading: _sortButton(s, 'coin', s.coinSymbols.length),
+              onAdd: () => _openSearch(context, SearchKind.coin),
+            ),
           ),
           _AssetList(
             ids: s.coinSymbols,
             editing: editing,
+            sort: s.homeSortOf('coin'),
+            nameOf: (id) => Catalog.coin(id).name,
             onReorder: s.reorderCoins,
             onRemove: s.removeCoin,
             itemBuilder: (id, i) => _CoinRow(symbol: id, inWidget: i < AppState.maxWidgetItems),
@@ -97,11 +103,17 @@ class _ListBody extends StatelessWidget {
           if (showCoins) const _Divider(),
           if (needConnect) const SliverToBoxAdapter(child: _ConnectBanner()),
           SliverToBoxAdapter(
-            child: SectionHeader(title: '국내주식', onAdd: () => _openSearch(context, SearchKind.krStock)),
+            child: SectionHeader(
+              title: '국내주식',
+              leading: _sortButton(s, 'krStock', s.krStockCodes.length),
+              onAdd: () => _openSearch(context, SearchKind.krStock),
+            ),
           ),
           _AssetList(
             ids: s.krStockCodes,
             editing: editing,
+            sort: s.homeSortOf('krStock'),
+            nameOf: (id) => Catalog.krStock(id).name,
             onReorder: s.reorderKrStocks,
             onRemove: s.removeKrStock,
             itemBuilder: (id, i) => _KrStockRow(code: id, inWidget: i < AppState.maxWidgetItems),
@@ -113,12 +125,15 @@ class _ListBody extends StatelessWidget {
           SliverToBoxAdapter(
             child: SectionHeader(
               title: '미국주식 · $marketLabel',
+              leading: _sortButton(s, 'stock', s.stockTickers.length),
               onAdd: () => _openSearch(context, SearchKind.stock),
             ),
           ),
           _AssetList(
             ids: s.stockTickers,
             editing: editing,
+            sort: s.homeSortOf('stock'),
+            nameOf: (id) => Catalog.stock(id).name,
             onReorder: s.reorderStocks,
             onRemove: s.removeStock,
             itemBuilder: (id, i) => _StockRow(ticker: id, inWidget: i < AppState.maxWidgetItems),
@@ -126,11 +141,16 @@ class _ListBody extends StatelessWidget {
         ],
         if (showFx) ...[
           if (showCoins || showKr || showStocks) const _Divider(),
-          const SliverToBoxAdapter(child: SectionHeader(title: '환율 · 위젯에 표시할 통화')),
+          SliverToBoxAdapter(
+            child: SectionHeader(
+              title: '환율 · 위젯에 표시할 통화',
+              leading: _sortButton(s, 'fx', s.fxCodes.length),
+            ),
+          ),
           SliverToBoxAdapter(
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: _FxCard(state: s),
+              child: _FxCard(state: s, sort: editing ? HomeSort.added : s.homeSortOf('fx')),
             ),
           ),
         ],
@@ -141,6 +161,52 @@ class _ListBody extends StatelessWidget {
       ],
     );
   }
+
+  /// 섹션 정렬 버튼. 편집 중(드래그로 순서 바꾸는 중)이거나 항목이 2개 미만이면 숨긴다.
+  Widget? _sortButton(AppState s, String section, int count) {
+    if (editing || count < 2) return null;
+    return _SortButton(
+      value: s.homeSortOf(section),
+      onChanged: (v) => s.setHomeSort(section, v),
+    );
+  }
+}
+
+/// "추가한 순 ▾" — 누르면 추가한 순 / 가나다순이 펼쳐진다.
+class _SortButton extends StatelessWidget {
+  const _SortButton({required this.value, required this.onChanged});
+
+  final HomeSort value;
+  final ValueChanged<HomeSort> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return PopupMenuButton<HomeSort>(
+      tooltip: '정렬',
+      initialValue: value,
+      onSelected: onChanged,
+      itemBuilder: (_) => [
+        for (final v in HomeSort.values)
+          CheckedPopupMenuItem(value: v, checked: v == value, child: Text(v.label)),
+      ],
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          // "+ 추가"와 같은 색·굵기.
+          Text(value.label,
+              style: const TextStyle(
+                  fontSize: 13, fontWeight: FontWeight.w700, color: AppColors.accent)),
+          const Icon(Icons.arrow_drop_down, size: 18, color: AppColors.accent),
+        ]),
+      ),
+    );
+  }
+}
+
+/// 홈에 보여줄 순서. 가나다순이면 이름으로 정렬한 복사본, 아니면 저장된 순서 그대로.
+List<String> _sorted(List<String> ids, HomeSort sort, String Function(String id) nameOf) {
+  if (sort == HomeSort.added) return ids;
+  return [...ids]..sort((a, b) => nameOf(a).compareTo(nameOf(b)));
 }
 
 /// 증권사 미연결 안내. 누르면 연결 화면으로 간다.
@@ -182,6 +248,8 @@ class _AssetList extends StatelessWidget {
   const _AssetList({
     required this.ids,
     required this.editing,
+    required this.sort,
+    required this.nameOf,
     required this.onReorder,
     required this.onRemove,
     required this.itemBuilder,
@@ -189,6 +257,8 @@ class _AssetList extends StatelessWidget {
 
   final List<String> ids;
   final bool editing;
+  final HomeSort sort;
+  final String Function(String id) nameOf;
   final Future<void> Function(int, int) onReorder;
   final Future<void> Function(String) onRemove;
   final Widget Function(String id, int index) itemBuilder;
@@ -204,9 +274,11 @@ class _AssetList extends StatelessWidget {
       );
     }
     if (!editing) {
+      // 위젯 배지는 저장된 목록 순서(위젯 순서) 기준이라 원래 위치를 넘긴다.
+      final shown = _sorted(ids, sort, nameOf);
       return SliverList.builder(
-        itemCount: ids.length,
-        itemBuilder: (_, i) => itemBuilder(ids[i], i),
+        itemCount: shown.length,
+        itemBuilder: (_, i) => itemBuilder(shown[i], ids.indexOf(shown[i])),
       );
     }
     return SliverReorderableList(
@@ -364,13 +436,14 @@ class _StockRow extends StatelessWidget {
 }
 
 class _FxCard extends StatelessWidget {
-  const _FxCard({required this.state});
+  const _FxCard({required this.state, required this.sort});
 
   final AppState state;
+  final HomeSort sort;
 
   @override
   Widget build(BuildContext context) {
-    final codes = state.fxCodes;
+    final codes = _sorted(state.fxCodes, sort, (c) => Catalog.currency(c).name);
     if (codes.isEmpty) {
       return SurfaceCard(
         onTap: () => _openCurrency(context),
