@@ -743,8 +743,13 @@ struct HomeCard: View {
             HomePalette.line.frame(width: 1)
             VStack(alignment: .leading, spacing: 3) {
                 Text("✦ 어제 이슈 · AI").font(.system(size: 9, weight: .semibold)).foregroundStyle(.secondary)
-                IssueFitText(issue: issue, font: .system(size: 12, weight: .semibold))
-                    .frame(maxHeight: .infinity, alignment: .topLeading)
+                // ViewThatFits(IssueFitText)는 옆 종목 칸과 같은 HStack 안에서 칸 높이를 잘못 재
+                // 빈칸이 있어도 첫 구절 한 줄만 그렸다(2026-12-03). 줄 수를 직접 정한다.
+                Text(issue.short?.isEmpty == false ? issue.short! : issue.text)
+                    .font(.system(size: 12, weight: .semibold))
+                    .lineLimit(5)
+                    .minimumScaleFactor(0.85)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 HStack(spacing: 2) {
                     Text(Fmt.mdw(issue.generatedAt))
                     Spacer(minLength: 2)
