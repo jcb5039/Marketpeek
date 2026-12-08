@@ -266,8 +266,10 @@ struct IssueWidget: Widget {
 }
 
 /// 어제 이슈 문장을 주어진 높이 안에서 잘리지 않게: 긴 요약(text) → 짧은 요약(short) → 첫 구절 순으로
-/// 다 들어가는 첫 문장을 보여 준다. 첫 구절도 안 들어가면 그것을 잘라서 보여 준다.
+/// 다 들어가는 첫 문장을 보여 준다. 둘 다 안 들어가면 짧은 요약을 칸 높이만큼 이어 쓰고 끝만 "…"로 줄인다.
 /// 높이는 바깥에서 frame(maxHeight:) 로 정한다.
+/// (2026-12-08) 홈 카드 전체에 걸린 .lineLimit(1)이 여기까지 내려와 요약이 빈 칸을 두고도 한 줄에서 잘렸다.
+/// 그래서 요약 글자에는 .lineLimit(nil)로 줄 수 제한을 푼다.
 struct IssueFitText: View {
     let issue: Snapshot.Issue
     let font: Font
@@ -279,8 +281,9 @@ struct IssueFitText: View {
             if let short = issue.short, short != issue.text {
                 Text(short).font(font).fixedSize(horizontal: false, vertical: true)
             }
-            Text(issue.firstClause).font(font).minimumScaleFactor(0.8)
+            Text(issue.short ?? issue.text).font(font)
         }
+        .lineLimit(nil)
     }
 }
 
@@ -521,7 +524,7 @@ struct HomeCard: View {
             }
             // 최대 줄 수 높이 안에 다 들어가는 문장(긴 요약 → 짧은 요약 → 첫 구절)을 고른다.
             let size: CGFloat = family == .systemSmall ? 10 : 11
-            let lines: CGFloat = family == .systemMedium ? 1 : 2
+            let lines: CGFloat = family == .systemMedium ? 1 : (family == .systemLarge ? 3 : 2)
             IssueFitText(issue: issue, font: .system(size: size, weight: .medium))
                 .frame(maxHeight: ceil(UIFont.systemFont(ofSize: size, weight: .medium).lineHeight * lines) + 1,
                        alignment: .topLeading)
